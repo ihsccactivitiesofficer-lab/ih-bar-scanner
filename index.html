@@ -1,0 +1,305 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>College Bar QR Scanner</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f2f3f5;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 450px;
+      margin: auto;
+      background: white;
+      padding: 25px;
+      border-radius: 15px;
+    }
+
+    h1 { text-align: center; }
+
+    button, input, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 15px;
+      margin-top: 12px;
+      border-radius: 8px;
+      font-size: 16px;
+    }
+
+    button {
+      background: #176b45;
+      color: white;
+      border: none;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+    }
+
+    #message {
+      text-align: center;
+      margin-top: 20px;
+      font-weight: bold;
+    }
+
+    #student {
+      display: none;
+      background: #e9f5ed;
+      padding: 15px;
+      margin-top: 20px;
+      text-align: center;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <h1>College Bar</h1>
+  <p style="text-align:center">Digital Drink Cards</p>
+
+  <label>Student QR Code</label>
+  <input id="qr" placeholder="Scan or enter QR ID">
+
+  <button onclick="startScanner()">Start QR Scanner</button>
+  <div id="reader"></div>
+  <button onclick="stopScanner()">Stop Scanner</button>
+
+  <button onclick="findStudent()">Find Student</button>
+
+  <div id="student">
+    <h2 id="studentName"></h2>
+    <p>Remaining icons</p>
+    <h1 id="balance"></h1>
+  </div>
+
+  <label>Select Drink</label>
+  <select id="drink">
+    <option value="">Loading drinks...</option>
+  </select>
+
+  <label>Bartender</label>
+  <select id="bartender">
+    <option value="">Loading bartenders...</option>
+  </select>
+
+  <button id="process" onclick="processDrink()" disabled>
+    Process Drink
+  </button>
+
+  <div id="message"></div>
+
+</div>
+
+<script>
+let currentStudent = null;
+let busy = false;
+let scanner = null;
+let scannerRunning = false;
+let scanHandled = false;
+
+// IMPORTANT: Replace this with your deployed
+// Google Apps Script web app URL.
+const SCRIPT_URL = "PASTE_YOUR_APPS_SCRIPT_URL_HERE";
+
+// Connect to Google Apps Script.
+function api(functionName, args) {
+  return fetch(SCRIPT_URL, {
+    method: "POST",
+    body: JSON.stringify({
+      function: functionName,
+      args: args
+    })
+  }).then(response => response.json());
+}
+
+// Display messages.
+function message(text) {
+  document.getElementById("message").textContent = text;
+}
+
+// Start camera.
+async function startScanner() {
+  if (scannerRunning) return;
+
+  if (typeof Html5Qrcode === "undefined") {
+    message("Scanner library failed to load.");
+    return;
+  }
+
+  try {
+    scanner = new Html5Qrcode("reader");
+    scanHandled = false;
+
+    await scanner.start(
+      { facingMode: "user" },
+      {
+        fps: 10,
+        qrbox: { width: 220, height: 220 }
+      },
+      async function(decodedText) {
+        if (scanHandled) return;
+        scanHandled = true;
+
+        document.getElementById("qr").value = decodedText;
+
+        await stopScanner();
+        findStudent();
+      },
+      function() {}
+    );
+
+    scannerRunning = true;
+    message("Camera ready. Scan a QR code.");
+
+  } catch(error) {
+    message("Camera error: " + error.message);
+    console.error(error);
+  }
+}
+
+// Stop camera.
+async function stopScanner() {
+  if (!scanner) return;
+
+  try {
+    if (scannerRunning) {
+      await scanner.stop();
+    }
+    scanner.clear();
+  } catch(error) {
+    console.error(error);
+  }
+
+  scannerRunning = false;
+  scanner = null;
+}
+
+// Find student.
+async function findStudent() {
+  const qr = document.getElementById("qr").value.trim();
+
+  if (!qr) {
+    message("Enter a QR code.");
+    return;
+  }
+
+  try {
+    message("Looking up student...");
+
+    const result = await api("getStudent", [qr]);
+
+    if (!result.found) {
+      message("Student not found.");
+      return;
+    }
+
+    if (String(result.status).trim().toLowerCase() !== "active") {
+      message("Student account is not active.");
+      return;
+    }
+
+    if (Number(result.remaining) <= 0) {
+      message("No icons remaining.");
+      return;
+    }
+
+    currentStudent = result;
+
+    document.getElementById("studentName").textContent = result.name;
+    document.getElementById("balance").textContent = result.remaining;
+    document.getElementById("student").style.display = "block";
+    document.getElementById("process").disabled = false;
+
+    message("Student found!");
+
+  } catch(error) {
+    message("Student lookup failed: " + error.message);
+  }
+}
+
+// Load drinks and bartenders.
+async function loadOptions() {
+  try {
+    const drinks = await api("getDrinks", []);
+    const bartenders = await api("getBartenders", []);
+
+    const drinkSelect = document.getElementById("drink");
+    const bartenderSelect = document.getElementById("bartender");
+
+    drinkSelect.innerHTML = '<option value="">Choose a drink</option>';
+
+    drinks.forEach(drink => {
+      const option = document.createElement("option");
+      option.value = drink.id;
+      option.textContent = drink.name + " - " + drink.cost + " icons";
+      drinkSelect.appendChild(option);
+    });
+
+    bartenderSelect.innerHTML = '<option value="">Choose bartender</option>';
+
+    bartenders.forEach(bartender => {
+      const option = document.createElement("option");
+      option.value = bartender.id;
+      option.textContent = bartender.name;
+      bartenderSelect.appendChild(option);
+    });
+
+  } catch(error) {
+    message("Could not load menu: " + error.message);
+  }
+}
+
+// Process transaction.
+async function processDrink() {
+  if (!currentStudent || busy) return;
+
+  const drink = document.getElementById("drink").value;
+  const bartender = document.getElementById("bartender").value;
+  const qr = document.getElementById("qr").value.trim();
+
+  if (!drink || !bartender) {
+    message("Select a drink and bartender.");
+    return;
+  }
+
+  if (!confirm("Confirm this drink transaction?")) return;
+
+  busy = true;
+  document.getElementById("process").disabled = true;
+
+  try {
+    const result = await api("processDrink", [
+      qr, drink, bartender
+    ]);
+
+    if (result.success) {
+      currentStudent.remaining = result.remaining;
+      document.getElementById("balance").textContent = result.remaining;
+    }
+
+    message(result.message);
+
+  } catch(error) {
+    message("Transaction failed: " + error.message);
+  }
+
+  busy = false;
+  document.getElementById("process").disabled = false;
+}
+
+loadOptions();
+</script>
+
+</body>
+</html>
